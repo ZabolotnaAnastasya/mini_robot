@@ -39,6 +39,7 @@ def mini_robo_ppo_runner_cfg(
       lam=0.95,
     ),
     experiment_name=experiment_name,
+    logger="tensorboard",
     max_iterations=max_iterations,
     save_interval=100,
   )
