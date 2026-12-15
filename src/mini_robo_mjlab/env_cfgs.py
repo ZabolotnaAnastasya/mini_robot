@@ -11,6 +11,8 @@ import math
 
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg, JointVelocityActionCfg
+from mjlab.managers.observation_manager import ObservationTermCfg
+from mjlab.managers.reward_manager import RewardTermCfg
 from mjlab.managers.scene_entity_config import SceneEntityCfg
 from mjlab.managers.termination_manager import TerminationTermCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
@@ -18,16 +20,20 @@ from mjlab.tasks.velocity import mdp
 from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
 from mjlab.tasks.velocity.velocity_env_cfg import make_velocity_env_cfg
 
+from . import mdp as custom_mdp
 from .robot_cfg import (
   MINI_ROBO_POS_ACTION_SCALE,
   MINI_ROBO_WHEEL_ACTION_SCALE,
   WHEEL_GEOM_NAMES,
   get_mini_robo_cfg,
+  get_mini_robo_locked_wheels_cfg,
 )
 
 # Position-controlled joints (exclude continuous wheel joints from angle obs & pose penalty!)
 POS_JOINT_EXPR = (".*_hip_roll", ".*_hip_pitch", ".*_knee_pitch", ".*_shoulder_pitch")
 WHEEL_JOINT_EXPR = (".*_wheel",)
+FOOT_SITE_NAMES = ("left_foot", "right_foot")
+MOONWALK_FREQ_HZ = 1.35
 
 
 def _base_mini_robo_flat_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
@@ -262,4 +268,165 @@ def mini_robo_flat_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
       {"step": 1800 * 24, "lin_vel_x": (-0.38, 0.38), "ang_vel_z": (-1.6, 1.6)},
     ]
 
+  return cfg
+
+
+def mini_robo_walk_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Stage 2: Bipedal stepping with LOCKED wheels (point-foot dynamic walking!)."""
+  cfg = _base_mini_robo_flat_cfg(play=play)
+
+  # Swap robot entity to locked-wheel brake mode (STS3215 Position Lock at 0 rad).
+  cfg.scene.entities = {"robot": get_mini_robo_locked_wheels_cfg()}
+
+  # Policy controls ONLY the 8 leg & arm joints — wheels stay braked at 0!
+  cfg.actions = {
+    "joint_pos": JointPositionActionCfg(
+      entity_name="robot",
+      actuator_names=POS_JOINT_EXPR,
+      scale=MINI_ROBO_POS_ACTION_SCALE,
+      use_default_offset=True,
+    ),
+  }
+
+  # Enable air-time tracking on the wheel-foot contact sensor.
+  for sensor in cfg.scene.sensors or ():
+    if sensor.name == "feet_ground_contact":
+      assert isinstance(sensor, ContactSensorCfg)
+      sensor.track_air_time = True
+
+  # Bipedal stepping commands (modest speeds suited to a 32 cm point-foot biped).
+  cmd = cfg.commands["twist"]
+  assert isinstance(cmd, UniformVelocityCommandCfg)
+  cmd.rel_standing_envs = 0.15
+  cmd.rel_heading_envs = 0.0
+  cmd.rel_forward_envs = 0.35
+  cmd.heading_command = False
+  cmd.viz.z_offset = 0.45
+  cmd.ranges = UniformVelocityCommandCfg.Ranges(
+    lin_vel_x=(-0.22, 0.25),
+    lin_vel_y=(-0.08, 0.08),
+    ang_vel_z=(-0.9, 0.9),
+    heading=None,
+  )
+
+  if "command_vel" in cfg.curriculum:
+    cfg.curriculum["command_vel"].params["velocity_stages"] = [
+      {"step": 0, "lin_vel_x": (-0.12, 0.15), "ang_vel_z": (-0.5, 0.5)},
+      {"step": 1000 * 24, "lin_vel_x": (-0.20, 0.22), "ang_vel_z": (-0.8, 0.8)},
+      {"step": 1800 * 24, "lin_vel_x": (-0.25, 0.28), "ang_vel_z": (-1.0, 1.0)},
+    ]
+
+  # Stepping rewards: alternating single-support clearance + air time + anti-hop + anti-slip.
+  cfg.rewards["track_linear_velocity"].weight = 3.0
+  cfg.rewards["track_linear_velocity"].params["std"] = 0.18
+  cfg.rewards["upright"].weight = 2.0
+  cfg.rewards["pose"].weight = 0.7
+  cfg.rewards["pose"].params["std_walking"] = {
+    ".*_hip_roll": 0.30,
+    ".*_hip_pitch": 0.55,
+    ".*_knee_pitch": 0.75,
+    ".*_shoulder_pitch": 0.80,
+  }
+  cfg.rewards["pose"].params["std_running"] = cfg.rewards["pose"].params["std_walking"]
+
+  cfg.rewards["air_time"] = RewardTermCfg(
+    func=mdp.feet_air_time,
+    weight=1.5,
+    params={
+      "sensor_name": "feet_ground_contact",
+      "threshold_min": 0.06,
+      "threshold_max": 0.28,
+      "command_name": "twist",
+      "command_threshold": 0.04,
+    },
+  )
+  cfg.rewards["single_support"] = RewardTermCfg(
+    func=custom_mdp.single_support_stepping,
+    weight=2.2,
+    params={
+      "sensor_name": "feet_ground_contact",
+      "command_name": "twist",
+      "asset_cfg": SceneEntityCfg("robot", site_names=FOOT_SITE_NAMES),
+      "target_height": 0.045,
+      "command_threshold": 0.04,
+    },
+  )
+  cfg.rewards["both_airborne"] = RewardTermCfg(
+    func=custom_mdp.penalize_both_feet_airborne,
+    weight=-2.0,
+    params={"sensor_name": "feet_ground_contact"},
+  )
+  cfg.rewards["foot_slip"] = RewardTermCfg(
+    func=mdp.feet_slip,
+    weight=-0.25,
+    params={
+      "sensor_name": "feet_ground_contact",
+      "command_name": "twist",
+      "command_threshold": 0.04,
+      "asset_cfg": SceneEntityCfg("robot", site_names=FOOT_SITE_NAMES),
+    },
+  )
+  return cfg
+
+
+def mini_robo_moonwalk_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
+  """Stage 3: Moonwalk! Smooth backward glide while stepping forward in alternating rhythm."""
+  cfg = _base_mini_robo_flat_cfg(play=play)
+
+  # Add 2D periodic phase clock [sin, cos] to actor & critic for crisp rhythmic Moonwalk!
+  clock_term = ObservationTermCfg(
+    func=custom_mdp.phase_clock_obs,
+    params={"frequency_hz": MOONWALK_FREQ_HZ},
+  )
+  cfg.observations["actor"].terms["phase_clock"] = clock_term
+  cfg.observations["critic"].terms["phase_clock"] = clock_term
+
+  # Always command smooth backward glide (robot faces +X while gliding toward -X!).
+  cmd = cfg.commands["twist"]
+  assert isinstance(cmd, UniformVelocityCommandCfg)
+  cmd.rel_standing_envs = 0.0
+  cmd.rel_heading_envs = 0.0
+  cmd.rel_forward_envs = 0.0
+  cmd.heading_command = False
+  cmd.viz.z_offset = 0.45
+  cmd.ranges = UniformVelocityCommandCfg.Ranges(
+    lin_vel_x=(-0.32, -0.14),
+    lin_vel_y=(0.0, 0.0),
+    ang_vel_z=(-0.25, 0.25),
+    heading=None,
+  )
+  cfg.curriculum.pop("command_vel", None)
+
+  # Reward smooth backward velocity + iconic alternating Moonwalk stepping & gliding!
+  cfg.rewards["track_linear_velocity"].weight = 3.0
+  cfg.rewards["track_linear_velocity"].params["std"] = 0.16
+  cfg.rewards["upright"].weight = 2.0
+  # Relax static pose penalty so legs are free to strike expressive Moonwalk poses.
+  cfg.rewards["pose"].weight = 0.30
+  cfg.rewards["pose"].params["std_walking"] = {
+    ".*_hip_roll": 0.30,
+    ".*_hip_pitch": 0.65,
+    ".*_knee_pitch": 0.85,
+    ".*_shoulder_pitch": 1.00,
+  }
+  cfg.rewards["pose"].params["std_running"] = cfg.rewards["pose"].params["std_walking"]
+
+  cfg.rewards["moonwalk_gait"] = RewardTermCfg(
+    func=custom_mdp.moonwalk_gait_reward,
+    weight=3.8,
+    params={
+      "sensor_name": "feet_ground_contact",
+      "foot_asset_cfg": SceneEntityCfg("robot", site_names=FOOT_SITE_NAMES),
+      "wheel_asset_cfg": SceneEntityCfg("robot", joint_names=("left_wheel", "right_wheel")),
+      "hip_asset_cfg": SceneEntityCfg("robot", joint_names=("left_hip_pitch", "right_hip_pitch")),
+      "knee_asset_cfg": SceneEntityCfg("robot", joint_names=("left_knee_pitch", "right_knee_pitch")),
+      "frequency_hz": MOONWALK_FREQ_HZ,
+      "swing_height": 0.040,
+    },
+  )
+  cfg.rewards["both_airborne"] = RewardTermCfg(
+    func=custom_mdp.penalize_both_feet_airborne,
+    weight=-1.8,
+    params={"sensor_name": "feet_ground_contact"},
+  )
   return cfg

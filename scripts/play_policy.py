@@ -70,6 +70,9 @@ class NumpyPolicy:
     self.wheel_joints = [str(x) for x in ckpt["wheel_joints"].tolist()]
     self.pos_scales = ckpt["pos_scales"].astype(np.float64)
     self.wheel_scales = ckpt["wheel_scales"].astype(np.float64)
+    self.locked_wheels = bool(ckpt["locked_wheels"]) if "locked_wheels" in ckpt else (len(self.wheel_joints) == 0)
+    self.phase_freq_hz = float(ckpt["phase_freq_hz"]) if "phase_freq_hz" in ckpt else 0.0
+    self.action_dim = int(self.weights[-1].shape[0])
 
   def __call__(self, obs: np.ndarray) -> np.ndarray:
     x = obs.astype(np.float64)
@@ -125,13 +128,18 @@ class MiniRoboController:
       if policy is not None
       else [j for j in self.all_joints if "wheel" in j]
     )
+    self.locked_wheels = policy.locked_wheels if policy is not None else False
+    self.phase_freq_hz = policy.phase_freq_hz if policy is not None else 0.0
+    self._step_count = 0
 
     self.all_qpos_ids = [model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)] for j in self.all_joints]
     self.all_qvel_ids = [model.jnt_dofadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)] for j in self.all_joints]
     self.pos_qpos_ids = [model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)] for j in self.pos_joints]
+    self.wheel_all_names = [j for j in self.all_joints if "wheel" in j]
+    self.wheel_qpos_ids = [model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, j)] for j in self.wheel_all_names]
 
     self.pos_act_ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"act_{j}") for j in self.pos_joints]
-    self.wheel_act_ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"act_{j}") for j in self.wheel_joints]
+    self.wheel_act_ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"act_{j}") for j in self.wheel_all_names]
 
     if policy is not None:
       default_map = dict(zip(policy.all_joints, policy.default_joint_pos))
@@ -155,7 +163,8 @@ class MiniRoboController:
 
     self.gyro_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SENSOR, "imu_ang_vel")
     self.gyro_adr = model.sensor_adr[self.gyro_id]
-    self.last_action = np.zeros(len(self.pos_joints) + len(self.wheel_joints), dtype=np.float64)
+    act_dim = policy.action_dim if policy is not None else (len(self.pos_joints) + len(self.wheel_joints))
+    self.last_action = np.zeros(act_dim, dtype=np.float64)
     self._demo_x_ref = 0.0
 
   def build_obs(self, data: mujoco.MjData) -> np.ndarray:
@@ -164,14 +173,18 @@ class MiniRoboController:
     proj_gravity = quat_rotate_inverse(base_quat, np.array([0.0, 0.0, -1.0]))
     joint_pos_rel = np.array([data.qpos[i] for i in self.pos_qpos_ids]) - self.default_pos
     joint_vel = np.array([data.qvel[i] for i in self.all_qvel_ids])
-    return np.concatenate([
+    parts = [
       base_ang_vel,
       proj_gravity,
       joint_pos_rel,
       joint_vel,
       self.last_action,
       self.cmd,
-    ])
+    ]
+    if self.phase_freq_hz > 0.0:
+      phase = 2.0 * np.pi * self.phase_freq_hz * (self._step_count * 0.02)
+      parts.append(np.array([np.sin(phase), np.cos(phase)], dtype=np.float64))
+    return np.concatenate(parts)
 
   def step(self, data: mujoco.MjData) -> None:
     if self.policy is not None:
@@ -180,7 +193,14 @@ class MiniRoboController:
       self.last_action = action.copy()
       n_pos = len(self.pos_joints)
       pos_targets = self.default_pos + action[:n_pos] * self.pos_scales
-      wheel_targets = np.clip(action[n_pos:] * self.wheel_scales, -11.1, 11.1)
+      if self.locked_wheels:
+        # Reproduce STS3215 Position Lock (kp=18, kd=0.8) using the velocity actuator (kv=0.8):
+        # tau = 0.8 * (u - wv) = -18 * q - 0.8 * wv  =>  u = -22.5 * q
+        wheel_q = np.array([data.qpos[i] for i in self.wheel_qpos_ids], dtype=np.float64)
+        wheel_targets = np.clip(-22.5 * wheel_q, -11.1, 11.1)
+      else:
+        wheel_targets = np.clip(action[n_pos:] * self.wheel_scales, -11.1, 11.1)
+      self._step_count += 1
     else:
       # Built-in LQR-style wheel-balance demo (proves STS3215-C046 wheels balance our 1.17 kg robot!).
       # Velocity actuator torque is tau = kv * (u - wv), so u = wv + tau_des / kv.
@@ -221,7 +241,12 @@ def main() -> None:
 
   if args.policy is None and not args.demo:
     # Auto-detect exported Colab policy in repo root, otherwise default to built-in balance demo.
-    for candidate in ("mini_robo_velocity_policy.npz", "mini_robo_balance_policy.npz"):
+    for candidate in (
+      "mini_robo_moonwalk_policy.npz",
+      "mini_robo_walk_policy.npz",
+      "mini_robo_velocity_policy.npz",
+      "mini_robo_balance_policy.npz",
+    ):
       candidate_path = REPO_ROOT / candidate
       if candidate_path.exists():
         args.policy = candidate_path
@@ -242,7 +267,11 @@ def main() -> None:
   mujoco.mj_forward(model, data)
 
   policy = NumpyPolicy(args.policy) if args.policy is not None else None
-  controller = MiniRoboController(model, policy, cmd_vx=args.vx, cmd_yaw=args.yaw)
+  cmd_vx = args.vx
+  if policy is not None and policy.phase_freq_hz > 0.0 and cmd_vx == 0.0:
+    # Default Moonwalk glide speed if user didn't pass --vx explicitly!
+    cmd_vx = -0.22
+  controller = MiniRoboController(model, policy, cmd_vx=cmd_vx, cmd_yaw=args.yaw)
 
   mode_label = f"RL policy ({args.policy.name})" if policy else "built-in PD balance demo"
   print(f"Running {mode_label} | cmd vx={args.vx:.2f} m/s, yaw={args.yaw:.2f} rad/s | obs_dim={controller.build_obs(data).shape[0]}")

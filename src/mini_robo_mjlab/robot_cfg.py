@@ -79,6 +79,16 @@ STS3215_WHEEL_ACTUATOR = BuiltinVelocityActuatorCfg(
   frictionloss=0.015,
 )
 
+# 2x Wheel servos in POSITION LOCK mode (used for locked-wheel bipedal walking!)
+STS3215_WHEEL_LOCK_ACTUATOR = BuiltinPositionActuatorCfg(
+  target_names_expr=(".*_wheel",),
+  stiffness=18.0,
+  damping=1.0,
+  effort_limit=1.41,
+  armature=0.0018,
+  frictionloss=0.02,
+)
+
 # 2x Shoulder servos: Feetech STS3032 (mini cube, 6V, stall 0.44 N*m, 111 RPM)
 STS3032_ARM_ACTUATOR = BuiltinPositionActuatorCfg(
   target_names_expr=(".*_shoulder_pitch",),
@@ -131,6 +141,15 @@ MINI_ROBO_ARTICULATION = EntityArticulationInfoCfg(
   soft_joint_pos_limit_factor=0.9,
 )
 
+MINI_ROBO_LOCKED_ARTICULATION = EntityArticulationInfoCfg(
+  actuators=(
+    STS3215_LEG_ACTUATOR,
+    STS3215_WHEEL_LOCK_ACTUATOR,
+    STS3032_ARM_ACTUATOR,
+  ),
+  soft_joint_pos_limit_factor=0.9,
+)
+
 # Action scaling (rad per unit policy output for position joints; rad/s for wheels)
 MINI_ROBO_POS_ACTION_SCALE: dict[str, float] = {
   ".*_hip_roll": 0.25,
@@ -142,10 +161,20 @@ MINI_ROBO_WHEEL_ACTION_SCALE: float = 11.1  # STS3215-C046 max speed (106 RPM)
 
 
 def get_mini_robo_cfg() -> EntityCfg:
-  """Return a fresh EntityCfg instance for mini_robo."""
+  """Return a fresh EntityCfg instance for mini_robo (active velocity wheels)."""
   return EntityCfg(
     init_state=INIT_STATE,
     collisions=(FULL_COLLISION,),
     spec_fn=get_spec,
     articulation=MINI_ROBO_ARTICULATION,
+  )
+
+
+def get_mini_robo_locked_wheels_cfg() -> EntityCfg:
+  """Return a fresh EntityCfg instance with wheels locked in Position Brake mode."""
+  return EntityCfg(
+    init_state=INIT_STATE,
+    collisions=(FULL_COLLISION,),
+    spec_fn=get_spec,
+    articulation=MINI_ROBO_LOCKED_ARTICULATION,
   )

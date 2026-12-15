@@ -1,4 +1,4 @@
-"""Export trained mjlab checkpoints (balance & velocity) to lightweight NumPy .npz policies."""
+"""Export trained mjlab checkpoints (balance, velocity, walk, moonwalk) to NumPy .npz."""
 
 from __future__ import annotations
 
@@ -25,8 +25,15 @@ WHEEL_JOINTS = [j for j in ALL_JOINTS if "wheel" in j]
 POS_SCALES = np.array([0.25, 0.50, 0.60, 0.25, 0.50, 0.60, 0.80, 0.80], dtype=np.float32)
 WHEEL_SCALES = np.array([11.1, 11.1], dtype=np.float32)
 
+EXPERIMENTS = (
+  ("mini_robo_balance", False, 0.0),
+  ("mini_robo_velocity", False, 0.0),
+  ("mini_robo_walk", True, 0.0),
+  ("mini_robo_moonwalk", False, 1.35),
+)
 
-def export_policy(exp_name: str, out_dir: Path) -> Path | None:
+
+def export_policy(exp_name: str, locked_wheels: bool, phase_freq_hz: float, out_dir: Path) -> Path | None:
   search_roots = [p for p in (Path("/content"), Path.cwd()) if p.exists()]
   ckpts = sorted(
     {p.resolve() for root in search_roots for p in root.rglob("model_*.pt") if exp_name in str(p)},
@@ -64,9 +71,11 @@ def export_policy(exp_name: str, out_dir: Path) -> Path | None:
     "all_joints": np.array(ALL_JOINTS),
     "default_joint_pos": DEFAULT_Q,
     "pos_joints": np.array(POS_JOINTS),
-    "wheel_joints": np.array(WHEEL_JOINTS),
+    "wheel_joints": np.array([] if locked_wheels else WHEEL_JOINTS),
     "pos_scales": POS_SCALES,
-    "wheel_scales": WHEEL_SCALES,
+    "wheel_scales": np.array([], dtype=np.float32) if locked_wheels else WHEEL_SCALES,
+    "locked_wheels": np.array(locked_wheels, dtype=np.bool_),
+    "phase_freq_hz": np.array(phase_freq_hz, dtype=np.float32),
   }
   for i, (w, b) in enumerate(zip(weights, biases)):
     export_dict[f"W{i}"] = w
@@ -79,15 +88,15 @@ def export_policy(exp_name: str, out_dir: Path) -> Path | None:
   np.savez(out_path, **export_dict)
   print(
     f"OK: {out_path} ({out_path.stat().st_size / 1024:.1f} KB) | "
-    f"шари: {[w.shape for w in weights]} | norm: {obs_mean is not None}"
+    f"шари: {[w.shape for w in weights]} | locked_wheels={locked_wheels} | phase={phase_freq_hz}Hz"
   )
   return out_path
 
 
 def main() -> None:
   out_dir = Path("/content") if Path("/content").exists() else Path.cwd()
-  for exp_name in ("mini_robo_balance", "mini_robo_velocity"):
-    export_policy(exp_name, out_dir)
+  for exp_name, locked_wheels, phase_freq_hz in EXPERIMENTS:
+    export_policy(exp_name, locked_wheels, phase_freq_hz, out_dir)
 
 
 if __name__ == "__main__":
