@@ -222,7 +222,7 @@ def mini_robo_balance_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     lin_vel_x=(0.0, 0.0),
     lin_vel_y=(0.0, 0.0),
     ang_vel_z=(0.0, 0.0),
-    heading=(-math.pi, math.pi),
+    heading=None,
   )
 
   # No velocity curriculum in pure balance stage.
@@ -251,7 +251,7 @@ def mini_robo_flat_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
     lin_vel_x=(-0.35, 0.35),
     lin_vel_y=(0.0, 0.0),
     ang_vel_z=(-1.5, 1.5),
-    heading=(-math.pi, math.pi),
+    heading=None,
   )
 
   # Gentle velocity curriculum suited for a small 32 cm robot.
