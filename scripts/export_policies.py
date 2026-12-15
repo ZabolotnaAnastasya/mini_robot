@@ -28,8 +28,8 @@ WHEEL_SCALES = np.array([11.1, 11.1], dtype=np.float32)
 EXPERIMENTS = (
   ("mini_robo_balance", False, 0.0),
   ("mini_robo_velocity", False, 0.0),
-  ("mini_robo_walk", True, 0.0),
-  ("mini_robo_moonwalk", False, 1.35),
+  ("mini_robo_walk", True, 1.80),
+  ("mini_robo_moonwalk", False, 1.25),
 )
 
 
