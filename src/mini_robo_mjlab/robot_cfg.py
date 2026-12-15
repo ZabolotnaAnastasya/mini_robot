@@ -104,6 +104,8 @@ _WHEEL_REGEX = r"^(left|right)_wheel_col$"
 
 FULL_COLLISION = CollisionCfg(
   geom_names_expr=(r".*_col$",),
+  contype=1,
+  conaffinity=1,
   condim=3,
   priority=1,
   friction=(0.8,),
