@@ -30,7 +30,7 @@
   <option timestep="0.002" integrator="implicitfast" iterations="50" solver="Newton"/>
 
   <default>
-    <geom condim="3" margin="0.001"/>
+    <geom condim="3" margin="0"/>
 
     <!-- Joint physics defaults per real Feetech gearbox -->
     <default class="sts3215_leg_joint">
