@@ -21,7 +21,11 @@ def mini_robo_ppo_runner_cfg(
       hidden_dims=(128, 64),
       activation="elu",
       obs_normalization=True,
-      stochastic=True,
+      distribution_cfg={
+        "class_name": "GaussianDistribution",
+        "init_std": 1.0,
+        "std_type": "scalar",
+      },
     ),
     critic=RslRlModelCfg(
       hidden_dims=(256, 128),
