@@ -15,5 +15,8 @@ dependencies = [
 [project.entry-points."mjlab.tasks"]
 mini_robo_mjlab = "mini_robo_mjlab"
 
+[tool.setuptools]
+package-dir = {"" = "src"}
+
 [tool.setuptools.packages.find]
 where = ["src"]
