@@ -1,0 +1,423 @@
+<mujoco model="mini_robo">
+  <!--
+    10-DOF Mini Wheeled Humanoid (mini_robo) — Feetech STS Serial Bus Cube Actuators
+    (Same actuator family used in Open Duck Mini / MicroDuck & LeRobot SO-100/101!)
+
+    Coordinate convention (MuJoCo / ROS / mjlab):
+      +X: Forward, +Y: Left, +Z: Up
+
+    Actuators modeled from real Feetech datasheets & Open Duck Mini / BAM MuJoCo parameters:
+      1) Leg joints (6x Feetech STS3215-C001, 7.4V, gear 1:345):
+         - Dimensions: 45.2 x 24.7 x 35.0 mm (dual-shaft along 35 mm axis!)
+         - Mass: 55 g | Encoder: 12-bit magnetic (4096 steps / 360 deg)
+         - Stall torque: 19.5 kg*cm (~1.86 N*m) | Rated: 5.0 kg*cm (~0.49 N*m)
+         - No-load speed: 52 RPM (~5.45 rad/s) — modeled via realistic damping + armature
+      2) Wheels (2x Feetech STS3215-C046, 7.4V, fast gear 1:147, Wheel/Velocity mode):
+         - Same cube shell: 45.2 x 24.7 x 35.0 mm, 55 g (daisy-chained on same UART bus!)
+         - Stall torque: 14.4 kg*cm (~1.41 N*m) | Rated: 4.8 kg*cm (~0.47 N*m)
+         - No-load speed: 106 RPM (~11.1 rad/s -> ~0.44 m/s with 80 mm wheels)
+      3) Shoulders (2x Feetech STS3032, 6V, STS protocol compatible):
+         - Mini aluminum cube: 23.2 x 12.1 x 28.5 mm, 20 g
+         - Stall torque: 4.5 kg*cm (~0.44 N*m) | No-load speed: 111 RPM (~11.6 rad/s)
+
+    Inertia:
+      Every physical component uses class="part" with its real mass;
+      collision geoms and cosmetic accents use mass="0".
+      MuJoCo automatically computes exact CoM and full 3x3 inertia tensors!
+  -->
+  <compiler angle="radian" meshdir="meshes" autolimits="true" inertiafromgeom="true" inertiagrouprange="0 5"/>
+
+  <option timestep="0.002" integrator="implicitfast" iterations="50" solver="Newton"/>
+
+  <default>
+    <geom condim="3" margin="0.001"/>
+
+    <!-- Joint physics defaults per real Feetech gearbox -->
+    <default class="sts3215_leg_joint">
+      <!-- Realistic 1:345 metal gear inertia + friction (cf. Open Duck Mini / BAM) -->
+      <joint armature="0.0025" damping="0.10" frictionloss="0.015"/>
+    </default>
+
+    <default class="sts3215_wheel_joint">
+      <!-- Fast 1:147 gear train in continuous wheel mode (low passive drag; speed capped by ctrlrange ±11.1 rad/s) -->
+      <joint limited="false" armature="0.0018" damping="0.02" frictionloss="0.015"/>
+    </default>
+
+    <default class="sts3032_arm_joint">
+      <!-- Mini coreless metal gear servo (~11.6 rad/s no-load) -->
+      <joint armature="0.0006" damping="0.038" frictionloss="0.008"/>
+    </default>
+
+    <!-- Physical component geom: rendered visually AND contributes real mass/inertia -->
+    <default class="part">
+      <geom contype="0" conaffinity="0" group="1"/>
+    </default>
+
+    <!-- Pure cosmetic detail: zero mass, zero collision -->
+    <default class="decor">
+      <geom contype="0" conaffinity="0" group="1" mass="0"/>
+    </default>
+
+    <!-- Primitive collision geom: fast & stable in mjlab / MuJoCo Warp -->
+    <default class="collision">
+      <geom contype="1" conaffinity="1" group="3" mass="0" rgba="0.2 0.6 0.9 0.25" friction="0.8 0.005 0.0001"/>
+    </default>
+
+    <default class="wheel_collision">
+      <geom contype="1" conaffinity="1" group="3" mass="0" friction="1.15 0.01 0.001" solref="0.01 1" solimp="0.9 0.95 0.001"/>
+    </default>
+
+    <!-- Actuators matching Feetech STS firmware controllers (cf. Open Duck Mini / BAM) -->
+    <default class="sts3215_pos">
+      <position kp="20.0" kv="0.45" forcerange="-1.86 1.86"/>
+    </default>
+
+    <default class="sts3215_vel">
+      <velocity kv="0.80" forcerange="-1.41 1.41"/>
+    </default>
+
+    <default class="sts3032_pos">
+      <position kp="8.0" kv="0.05" forcerange="-0.44 0.44"/>
+    </default>
+  </default>
+
+  <asset>
+    <!-- 3D-printed PLA/PETG materials -->
+    <material name="mat_torso_frame" rgba="0.20 0.24 0.30 0.80"/>
+    <material name="mat_bone" rgba="0.88 0.90 0.92 1"/>
+    <material name="mat_fork" rgba="0.62 0.67 0.72 1"/>
+    <material name="mat_accent" rgba="0.95 0.42 0.16 1"/>
+
+    <!-- Feetech STS3215 / STS3032 cube materials -->
+    <material name="mat_sts_case" rgba="0.10 0.11 0.13 1"/>
+    <material name="mat_sts_band" rgba="0.24 0.27 0.32 1"/>
+    <material name="mat_sts_alu" rgba="0.52 0.56 0.62 1"/>
+    <material name="mat_sts_horn" rgba="0.72 0.75 0.79 1"/>
+    <material name="mat_sts_port" rgba="0.94 0.94 0.92 1"/>
+    <material name="mat_sts_wheel_tag" rgba="0.16 0.62 0.88 1"/>
+
+    <!-- Electronics & wheels -->
+    <material name="mat_battery" rgba="0.15 0.48 0.78 1"/>
+    <material name="mat_pcb" rgba="0.08 0.44 0.24 1"/>
+    <material name="mat_tire" rgba="0.09 0.09 0.10 1"/>
+    <material name="mat_rim" rgba="0.22 0.65 0.92 1"/>
+
+    <!--
+      Uncomment when your Fusion 360 STL files are exported into assets/mini_robo/meshes/
+      (scale="0.001 0.001 0.001" converts Fusion 360 millimeters to MuJoCo meters):
+      <mesh name="base_mesh" file="base_link.stl" scale="0.001 0.001 0.001"/>
+      <mesh name="hip_bracket_l_mesh" file="left_hip_bracket.stl" scale="0.001 0.001 0.001"/>
+      <mesh name="thigh_l_mesh" file="left_thigh.stl" scale="0.001 0.001 0.001"/>
+      <mesh name="shin_l_mesh" file="left_shin.stl" scale="0.001 0.001 0.001"/>
+      <mesh name="wheel_mesh" file="wheel.stl" scale="0.001 0.001 0.001"/>
+      <mesh name="arm_l_mesh" file="left_arm.stl" scale="0.001 0.001 0.001"/>
+    -->
+  </asset>
+
+  <worldbody>
+    <!-- Root body: starts in home crouch height (z = 0.3271 m) -->
+    <body name="base_link" pos="0 0 0.3271">
+      <freejoint name="root"/>
+
+      <!-- Torso & shoulder bar collisions -->
+      <geom name="torso_col" class="collision" type="box" pos="0 0 0" size="0.066 0.058 0.047"/>
+      <geom name="shoulder_bar_col" class="collision" type="box" pos="0 0 0.026" size="0.020 0.114 0.015"/>
+
+      <!-- 3D-printed semi-transparent torso shell + thick shoulder beam -->
+      <geom name="torso_shell" class="part" type="box" pos="0 0 0" size="0.066 0.058 0.047" mass="0.125" material="mat_torso_frame"/>
+      <geom name="shoulder_crossbar" class="part" type="box" pos="0 0 0.026" size="0.018 0.114 0.014" mass="0.024" material="mat_fork"/>
+
+      <!-- 2S 18650 Battery pack (7.4V direct to STS3215 bus!, 110 g) -->
+      <geom name="battery_pack" class="part" type="box" pos="0 0 -0.006" size="0.038 0.021 0.012" mass="0.110" material="mat_battery"/>
+
+      <!-- ESP32 + Feetech TTL UART adapter + MPU6050 IMU (55 g, no external DC driver needed!) -->
+      <geom name="electronics_pcb" class="part" type="box" pos="0 0 0.024" size="0.036 0.026 0.009" mass="0.055" material="mat_pcb"/>
+
+      <!--
+        2x FEETECH STS3215-C001 CUBES FOR HIP_ROLL (45.2 x 24.7 x 35.0 mm, 55 g each)
+        Shaft axis along X (35.0 mm = 2*0.0175), length along Y (45.2 mm = 2*0.0226), width along Z (24.7 mm = 2*0.01235).
+        Dual output shaft sits +11 mm from center along Y -> at y = ±0.064, z = -0.038!
+      -->
+      <geom name="left_hip_roll_sts3215" class="part" type="box" pos="0 0.053 -0.038" size="0.0175 0.0226 0.01235" mass="0.055" material="mat_sts_case"/>
+      <geom name="left_hip_roll_sts_band" class="decor" type="box" pos="0 0.053 -0.038" size="0.0180 0.0230 0.003" material="mat_sts_band"/>
+      <geom name="left_hip_roll_sts_port" class="decor" type="box" pos="0 0.030 -0.038" size="0.004 0.002 0.006" material="mat_sts_port"/>
+
+      <geom name="right_hip_roll_sts3215" class="part" type="box" pos="0 -0.053 -0.038" size="0.0175 0.0226 0.01235" mass="0.055" material="mat_sts_case"/>
+      <geom name="right_hip_roll_sts_band" class="decor" type="box" pos="0 -0.053 -0.038" size="0.0180 0.0230 0.003" material="mat_sts_band"/>
+      <geom name="right_hip_roll_sts_port" class="decor" type="box" pos="0 -0.030 -0.038" size="0.004 0.002 0.006" material="mat_sts_port"/>
+
+      <!--
+        2x FEETECH STS3032 MINI ALUMINUM CUBES FOR SHOULDERS (23.2 x 12.1 x 28.5 mm, 20 g each)
+        Shaft axis along Y (28.5 mm = 2*0.01425).
+      -->
+      <geom name="left_shoulder_sts3032" class="part" type="box" pos="0 0.100 0.026" size="0.0061 0.01425 0.0116" mass="0.020" material="mat_sts_alu"/>
+      <geom name="right_shoulder_sts3032" class="part" type="box" pos="0 -0.100 0.026" size="0.0061 0.01425 0.0116" mass="0.020" material="mat_sts_alu"/>
+
+      <!-- Front visor (+X direction indicator) -->
+      <geom name="visor_vis" class="decor" type="box" pos="0.067 0 0.014" size="0.003 0.040 0.015" material="mat_accent"/>
+      <geom name="eye_l_vis" class="decor" type="cylinder" pos="0.070 0.018 0.014" euler="0 1.5708 0" size="0.006 0.002" material="mat_rim"/>
+      <geom name="eye_r_vis" class="decor" type="cylinder" pos="0.070 -0.018 0.014" euler="0 1.5708 0" size="0.006 0.002" material="mat_rim"/>
+
+      <!-- IMU site (MPU6050 / ICM-42688, named 'imu' for mjlab compatibility) -->
+      <site name="imu" pos="0 0 0.028" size="0.006" rgba="1 0 0 0.85"/>
+
+      <!-- ===================== LEFT LEG ===================== -->
+      <!-- hip_roll dual shaft at y=+0.064, z=-0.038 (axis X) -->
+      <body name="left_hip_bracket" pos="0 0.064 -0.038">
+        <joint name="left_hip_roll" class="sts3215_leg_joint" type="hinge" axis="1 0 0" range="-0.55 0.55"/>
+
+        <geom name="left_hip_bracket_col" class="collision" type="box" pos="0 0.018 -0.022" size="0.025 0.022 0.028"/>
+
+        <!-- Dual-shaft round metal servo horns on front (+X) & rear (-X) of hip_roll STS3215 -->
+        <geom name="left_hip_roll_horn_f" class="decor" type="cylinder" pos="0.019 0 0" euler="0 1.5708 0" size="0.011 0.0025" material="mat_sts_horn"/>
+        <geom name="left_hip_roll_horn_r" class="decor" type="cylinder" pos="-0.019 0 0" euler="0 1.5708 0" size="0.011 0.0025" material="mat_sts_horn"/>
+
+        <!-- Thick 3D-printed U-fork bracket bridging hip_roll to hip_pitch cube -->
+        <geom name="left_hip_fork_front" class="part" type="box" pos="0.023 0.012 -0.016" size="0.004 0.018 0.024" mass="0.010" material="mat_fork"/>
+        <geom name="left_hip_fork_rear" class="part" type="box" pos="-0.023 0.012 -0.016" size="0.004 0.018 0.024" mass="0.010" material="mat_fork"/>
+        <geom name="left_hip_fork_bridge" class="part" type="box" pos="0 0.020 -0.006" size="0.026 0.018 0.005" mass="0.010" material="mat_fork"/>
+
+        <!--
+          FEETECH STS3215-C001 CUBE FOR HIP_PITCH (45.2 x 24.7 x 35.0 mm, 55 g)
+          Shaft axis along Y (35.0 mm = 2*0.0175) at y=+0.024, z=-0.042 (cube center at z=-0.031, shaft -11 mm down!)
+        -->
+        <geom name="left_hip_pitch_sts3215" class="part" type="box" pos="0 0.024 -0.031" size="0.01235 0.0175 0.0226" mass="0.055" material="mat_sts_case"/>
+        <geom name="left_hip_pitch_sts_band" class="decor" type="box" pos="0 0.024 -0.031" size="0.0128 0.004 0.0230" material="mat_sts_band"/>
+        <geom name="left_hip_pitch_sts_port" class="decor" type="box" pos="0 0.024 -0.008" size="0.006 0.005 0.002" material="mat_sts_port"/>
+
+        <body name="left_thigh" pos="0 0.024 -0.042">
+          <joint name="left_hip_pitch" class="sts3215_leg_joint" type="hinge" axis="0 1 0" range="-1.9 1.9"/>
+
+          <geom name="left_thigh_col" class="collision" type="capsule" fromto="0 0 -0.006 0 0 -0.109" size="0.021"/>
+
+          <!-- Symmetric dual-shaft U-fork clamping both sides of hip_pitch STS3215 (35 mm wide!) -->
+          <geom name="left_hip_pitch_horn_l" class="decor" type="cylinder" pos="0 0.019 0" euler="1.5708 0 0" size="0.011 0.0025" material="mat_sts_horn"/>
+          <geom name="left_hip_pitch_horn_r" class="decor" type="cylinder" pos="0 -0.019 0" euler="1.5708 0 0" size="0.011 0.0025" material="mat_sts_horn"/>
+          <geom name="left_thigh_fork_outer" class="part" type="box" pos="0 0.023 -0.014" size="0.015 0.004 0.024" mass="0.007" material="mat_fork"/>
+          <geom name="left_thigh_fork_inner" class="part" type="box" pos="0 -0.023 -0.014" size="0.015 0.004 0.024" mass="0.007" material="mat_fork"/>
+
+          <!-- Thick 3D-printed thigh bone (28 x 24 mm printable beam + ribs) -->
+          <geom name="left_thigh_bone" class="part" type="box" pos="0 0 -0.056" size="0.014 0.012 0.042" mass="0.024" material="mat_bone"/>
+
+          <!--
+            FEETECH STS3215-C001 CUBE FOR KNEE_PITCH (45.2 x 24.7 x 35.0 mm, 55 g)
+            Mounted at bottom of thigh; dual shaft at (0, 0, -0.115) along Y!
+          -->
+          <geom name="left_knee_sts3215" class="part" type="box" pos="0 0 -0.104" size="0.01235 0.0175 0.0226" mass="0.055" material="mat_sts_case"/>
+          <geom name="left_knee_sts_band" class="decor" type="box" pos="0 0 -0.104" size="0.0128 0.004 0.0230" material="mat_sts_band"/>
+          <geom name="left_knee_sts_port" class="decor" type="box" pos="0 0 -0.081" size="0.006 0.005 0.002" material="mat_sts_port"/>
+
+          <body name="left_shin" pos="0 0 -0.115">
+            <joint name="left_knee_pitch" class="sts3215_leg_joint" type="hinge" axis="0 1 0" range="-0.15 2.35"/>
+
+            <geom name="left_shin_col" class="collision" type="capsule" fromto="0 0 -0.006 0 0 -0.109" size="0.020"/>
+
+            <!-- Symmetric dual-shaft U-fork clamping both sides of knee_pitch STS3215 -->
+            <geom name="left_knee_horn_l" class="decor" type="cylinder" pos="0 0.019 0" euler="1.5708 0 0" size="0.011 0.0025" material="mat_sts_horn"/>
+            <geom name="left_knee_horn_r" class="decor" type="cylinder" pos="0 -0.019 0" euler="1.5708 0 0" size="0.011 0.0025" material="mat_sts_horn"/>
+            <geom name="left_shin_fork_outer" class="part" type="box" pos="0 0.023 -0.014" size="0.014 0.004 0.024" mass="0.007" material="mat_fork"/>
+            <geom name="left_shin_fork_inner" class="part" type="box" pos="0 -0.023 -0.014" size="0.014 0.004 0.024" mass="0.007" material="mat_fork"/>
+
+            <!-- Thick 3D-printed shin bone (26 x 22 mm beam) -->
+            <geom name="left_shin_bone" class="part" type="box" pos="0 0 -0.056" size="0.013 0.011 0.042" mass="0.020" material="mat_bone"/>
+
+            <!--
+              FEETECH STS3215-C046 FAST WHEEL CUBE (1:147, 106 RPM, 45.2 x 24.7 x 35.0 mm, 55 g)
+              Shaft axis along Y at z=-0.115; blue stripe marks high-speed C046 wheel variant!
+            -->
+            <geom name="left_wheel_sts3215" class="part" type="box" pos="0 -0.003 -0.104" size="0.01235 0.0175 0.0226" mass="0.055" material="mat_sts_case"/>
+            <geom name="left_wheel_sts_tag" class="decor" type="box" pos="0 -0.003 -0.104" size="0.0128 0.005 0.0230" material="mat_sts_wheel_tag"/>
+            <geom name="left_wheel_sts_port" class="decor" type="box" pos="0 -0.003 -0.081" size="0.006 0.005 0.002" material="mat_sts_port"/>
+            <geom name="left_wheel_horn" class="decor" type="cylinder" pos="0 0.016 -0.115" euler="1.5708 0 0" size="0.011 0.003" material="mat_sts_horn"/>
+
+            <body name="left_wheel" pos="0 0.032 -0.115">
+              <joint name="left_wheel" class="sts3215_wheel_joint" type="hinge" axis="0 1 0"/>
+
+              <!-- Wheel radius = 40 mm (80 mm diameter), width = 28 mm -->
+              <geom name="left_wheel_col" class="wheel_collision" type="cylinder" euler="1.5708 0 0" size="0.040 0.014"/>
+              <geom name="left_wheel_tire" class="part" type="cylinder" euler="1.5708 0 0" size="0.040 0.014" mass="0.035" material="mat_tire"/>
+              <geom name="left_wheel_rim" class="part" type="cylinder" euler="1.5708 0 0" size="0.025 0.0145" mass="0.015" material="mat_rim"/>
+              <geom name="left_wheel_spoke" class="decor" type="box" pos="0.016 0 0" size="0.017 0.015 0.005" material="mat_accent"/>
+              <geom name="left_wheel_hub" class="decor" type="cylinder" euler="1.5708 0 0" size="0.009 0.016" material="mat_sts_horn"/>
+            </body>
+          </body>
+        </body>
+      </body>
+
+      <!-- ===================== RIGHT LEG (MIRRORED) ===================== -->
+      <body name="right_hip_bracket" pos="0 -0.064 -0.038">
+        <joint name="right_hip_roll" class="sts3215_leg_joint" type="hinge" axis="1 0 0" range="-0.55 0.55"/>
+
+        <geom name="right_hip_bracket_col" class="collision" type="box" pos="0 -0.018 -0.022" size="0.025 0.022 0.028"/>
+
+        <geom name="right_hip_roll_horn_f" class="decor" type="cylinder" pos="0.019 0 0" euler="0 1.5708 0" size="0.011 0.0025" material="mat_sts_horn"/>
+        <geom name="right_hip_roll_horn_r" class="decor" type="cylinder" pos="-0.019 0 0" euler="0 1.5708 0" size="0.011 0.0025" material="mat_sts_horn"/>
+        <geom name="right_hip_fork_front" class="part" type="box" pos="0.023 -0.012 -0.016" size="0.004 0.018 0.024" mass="0.010" material="mat_fork"/>
+        <geom name="right_hip_fork_rear" class="part" type="box" pos="-0.023 -0.012 -0.016" size="0.004 0.018 0.024" mass="0.010" material="mat_fork"/>
+        <geom name="right_hip_fork_bridge" class="part" type="box" pos="0 -0.020 -0.006" size="0.026 0.018 0.005" mass="0.010" material="mat_fork"/>
+
+        <geom name="right_hip_pitch_sts3215" class="part" type="box" pos="0 -0.024 -0.031" size="0.01235 0.0175 0.0226" mass="0.055" material="mat_sts_case"/>
+        <geom name="right_hip_pitch_sts_band" class="decor" type="box" pos="0 -0.024 -0.031" size="0.0128 0.004 0.0230" material="mat_sts_band"/>
+        <geom name="right_hip_pitch_sts_port" class="decor" type="box" pos="0 -0.024 -0.008" size="0.006 0.005 0.002" material="mat_sts_port"/>
+
+        <body name="right_thigh" pos="0 -0.024 -0.042">
+          <joint name="right_hip_pitch" class="sts3215_leg_joint" type="hinge" axis="0 1 0" range="-1.9 1.9"/>
+
+          <geom name="right_thigh_col" class="collision" type="capsule" fromto="0 0 -0.006 0 0 -0.109" size="0.021"/>
+
+          <geom name="right_hip_pitch_horn_l" class="decor" type="cylinder" pos="0 0.019 0" euler="1.5708 0 0" size="0.011 0.0025" material="mat_sts_horn"/>
+          <geom name="right_hip_pitch_horn_r" class="decor" type="cylinder" pos="0 -0.019 0" euler="1.5708 0 0" size="0.011 0.0025" material="mat_sts_horn"/>
+          <geom name="right_thigh_fork_outer" class="part" type="box" pos="0 -0.023 -0.014" size="0.015 0.004 0.024" mass="0.007" material="mat_fork"/>
+          <geom name="right_thigh_fork_inner" class="part" type="box" pos="0 0.023 -0.014" size="0.015 0.004 0.024" mass="0.007" material="mat_fork"/>
+
+          <geom name="right_thigh_bone" class="part" type="box" pos="0 0 -0.056" size="0.014 0.012 0.042" mass="0.024" material="mat_bone"/>
+
+          <geom name="right_knee_sts3215" class="part" type="box" pos="0 0 -0.104" size="0.01235 0.0175 0.0226" mass="0.055" material="mat_sts_case"/>
+          <geom name="right_knee_sts_band" class="decor" type="box" pos="0 0 -0.104" size="0.0128 0.004 0.0230" material="mat_sts_band"/>
+          <geom name="right_knee_sts_port" class="decor" type="box" pos="0 0 -0.081" size="0.006 0.005 0.002" material="mat_sts_port"/>
+
+          <body name="right_shin" pos="0 0 -0.115">
+            <joint name="right_knee_pitch" class="sts3215_leg_joint" type="hinge" axis="0 1 0" range="-0.15 2.35"/>
+
+            <geom name="right_shin_col" class="collision" type="capsule" fromto="0 0 -0.006 0 0 -0.109" size="0.020"/>
+
+            <geom name="right_knee_horn_l" class="decor" type="cylinder" pos="0 0.019 0" euler="1.5708 0 0" size="0.011 0.0025" material="mat_sts_horn"/>
+            <geom name="right_knee_horn_r" class="decor" type="cylinder" pos="0 -0.019 0" euler="1.5708 0 0" size="0.011 0.0025" material="mat_sts_horn"/>
+            <geom name="right_shin_fork_outer" class="part" type="box" pos="0 -0.023 -0.014" size="0.014 0.004 0.024" mass="0.007" material="mat_fork"/>
+            <geom name="right_shin_fork_inner" class="part" type="box" pos="0 0.023 -0.014" size="0.014 0.004 0.024" mass="0.007" material="mat_fork"/>
+
+            <geom name="right_shin_bone" class="part" type="box" pos="0 0 -0.056" size="0.013 0.011 0.042" mass="0.020" material="mat_bone"/>
+
+            <geom name="right_wheel_sts3215" class="part" type="box" pos="0 0.003 -0.104" size="0.01235 0.0175 0.0226" mass="0.055" material="mat_sts_case"/>
+            <geom name="right_wheel_sts_tag" class="decor" type="box" pos="0 0.003 -0.104" size="0.0128 0.005 0.0230" material="mat_sts_wheel_tag"/>
+            <geom name="right_wheel_sts_port" class="decor" type="box" pos="0 0.003 -0.081" size="0.006 0.005 0.002" material="mat_sts_port"/>
+            <geom name="right_wheel_horn" class="decor" type="cylinder" pos="0 -0.016 -0.115" euler="1.5708 0 0" size="0.011 0.003" material="mat_sts_horn"/>
+
+            <body name="right_wheel" pos="0 -0.032 -0.115">
+              <joint name="right_wheel" class="sts3215_wheel_joint" type="hinge" axis="0 1 0"/>
+
+              <geom name="right_wheel_col" class="wheel_collision" type="cylinder" euler="1.5708 0 0" size="0.040 0.014"/>
+              <geom name="right_wheel_tire" class="part" type="cylinder" euler="1.5708 0 0" size="0.040 0.014" mass="0.035" material="mat_tire"/>
+              <geom name="right_wheel_rim" class="part" type="cylinder" euler="1.5708 0 0" size="0.025 0.0145" mass="0.015" material="mat_rim"/>
+              <geom name="right_wheel_spoke" class="decor" type="box" pos="0.016 0 0" size="0.017 0.015 0.005" material="mat_accent"/>
+              <geom name="right_wheel_hub" class="decor" type="cylinder" euler="1.5708 0 0" size="0.009 0.016" material="mat_sts_horn"/>
+            </body>
+          </body>
+        </body>
+      </body>
+
+      <!-- ===================== ARMS (DRIVEN BY STS3032 MINI CUBES) ===================== -->
+      <body name="left_arm" pos="0 0.118 0.026">
+        <joint name="left_shoulder_pitch" class="sts3032_arm_joint" type="hinge" axis="0 1 0" range="-2.6 2.6"/>
+
+        <geom name="left_arm_col" class="collision" type="capsule" fromto="0 0.014 -0.008 0 0.014 -0.132" size="0.013"/>
+
+        <geom name="left_arm_hub" class="part" type="cylinder" pos="0 0.006 0" euler="1.5708 0 0" size="0.014 0.007" mass="0.007" material="mat_fork"/>
+        <geom name="left_arm_horn" class="decor" type="cylinder" pos="0 -0.002 0" euler="1.5708 0 0" size="0.009 0.0025" material="mat_sts_horn"/>
+        <geom name="left_arm_bone" class="part" type="box" pos="0 0.014 -0.068" size="0.010 0.007 0.064" mass="0.022" material="mat_bone"/>
+        <geom name="left_hand_pad" class="part" type="sphere" pos="0 0.014 -0.136" size="0.015" mass="0.008" material="mat_accent"/>
+      </body>
+
+      <body name="right_arm" pos="0 -0.118 0.026">
+        <joint name="right_shoulder_pitch" class="sts3032_arm_joint" type="hinge" axis="0 1 0" range="-2.6 2.6"/>
+
+        <geom name="right_arm_col" class="collision" type="capsule" fromto="0 -0.014 -0.008 0 -0.014 -0.132" size="0.013"/>
+
+        <geom name="right_arm_hub" class="part" type="cylinder" pos="0 -0.006 0" euler="1.5708 0 0" size="0.014 0.007" mass="0.007" material="mat_fork"/>
+        <geom name="right_arm_horn" class="decor" type="cylinder" pos="0 0.002 0" euler="1.5708 0 0" size="0.009 0.0025" material="mat_sts_horn"/>
+        <geom name="right_arm_bone" class="part" type="box" pos="0 -0.014 -0.068" size="0.010 0.007 0.064" mass="0.022" material="mat_bone"/>
+        <geom name="right_hand_pad" class="part" type="sphere" pos="0 -0.014 -0.136" size="0.015" mass="0.008" material="mat_accent"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <contact>
+    <exclude body1="base_link" body2="left_hip_bracket"/>
+    <exclude body1="base_link" body2="right_hip_bracket"/>
+    <exclude body1="left_hip_bracket" body2="left_thigh"/>
+    <exclude body1="right_hip_bracket" body2="right_thigh"/>
+    <exclude body1="left_thigh" body2="left_shin"/>
+    <exclude body1="right_thigh" body2="right_shin"/>
+    <exclude body1="left_shin" body2="left_wheel"/>
+    <exclude body1="right_shin" body2="right_wheel"/>
+    <exclude body1="base_link" body2="left_arm"/>
+    <exclude body1="base_link" body2="right_arm"/>
+  </contact>
+
+  <actuator>
+    <!-- Left leg: 3x STS3215-C001 (position) + 1x STS3215-C046 (velocity, max 11.1 rad/s = 106 RPM) -->
+    <position name="act_left_hip_roll" class="sts3215_pos" joint="left_hip_roll" ctrlrange="-0.55 0.55"/>
+    <position name="act_left_hip_pitch" class="sts3215_pos" joint="left_hip_pitch" ctrlrange="-1.9 1.9"/>
+    <position name="act_left_knee_pitch" class="sts3215_pos" joint="left_knee_pitch" ctrlrange="-0.15 2.35"/>
+    <velocity name="act_left_wheel" class="sts3215_vel" joint="left_wheel" ctrlrange="-11.1 11.1"/>
+
+    <!-- Right leg: 3x STS3215-C001 (position) + 1x STS3215-C046 (velocity) -->
+    <position name="act_right_hip_roll" class="sts3215_pos" joint="right_hip_roll" ctrlrange="-0.55 0.55"/>
+    <position name="act_right_hip_pitch" class="sts3215_pos" joint="right_hip_pitch" ctrlrange="-1.9 1.9"/>
+    <position name="act_right_knee_pitch" class="sts3215_pos" joint="right_knee_pitch" ctrlrange="-0.15 2.35"/>
+    <velocity name="act_right_wheel" class="sts3215_vel" joint="right_wheel" ctrlrange="-11.1 11.1"/>
+
+    <!-- Arms: 2x STS3032 (position) -->
+    <position name="act_left_shoulder_pitch" class="sts3032_pos" joint="left_shoulder_pitch" ctrlrange="-2.6 2.6"/>
+    <position name="act_right_shoulder_pitch" class="sts3032_pos" joint="right_shoulder_pitch" ctrlrange="-2.6 2.6"/>
+  </actuator>
+
+  <sensor>
+    <!-- Standard mjlab velocity-task sensors (exact names expected by make_velocity_env_cfg) -->
+    <gyro name="imu_ang_vel" site="imu"/>
+    <velocimeter name="imu_lin_vel" site="imu"/>
+    <accelerometer name="imu_lin_acc" site="imu"/>
+    <subtreeangmom name="root_angmom" body="base_link"/>
+    <framequat name="base_quat" objtype="site" objname="imu"/>
+
+    <!-- Full 10-DOF Feetech STS magnetic encoder feedback (pos + vel on EVERY joint!) -->
+    <jointpos name="pos_left_hip_roll" joint="left_hip_roll"/>
+    <jointpos name="pos_left_hip_pitch" joint="left_hip_pitch"/>
+    <jointpos name="pos_left_knee_pitch" joint="left_knee_pitch"/>
+    <jointpos name="pos_left_wheel" joint="left_wheel"/>
+    <jointpos name="pos_right_hip_roll" joint="right_hip_roll"/>
+    <jointpos name="pos_right_hip_pitch" joint="right_hip_pitch"/>
+    <jointpos name="pos_right_knee_pitch" joint="right_knee_pitch"/>
+    <jointpos name="pos_right_wheel" joint="right_wheel"/>
+    <jointpos name="pos_left_shoulder_pitch" joint="left_shoulder_pitch"/>
+    <jointpos name="pos_right_shoulder_pitch" joint="right_shoulder_pitch"/>
+
+    <jointvel name="vel_left_hip_roll" joint="left_hip_roll"/>
+    <jointvel name="vel_left_hip_pitch" joint="left_hip_pitch"/>
+    <jointvel name="vel_left_knee_pitch" joint="left_knee_pitch"/>
+    <jointvel name="vel_left_wheel" joint="left_wheel"/>
+    <jointvel name="vel_right_hip_roll" joint="right_hip_roll"/>
+    <jointvel name="vel_right_hip_pitch" joint="right_hip_pitch"/>
+    <jointvel name="vel_right_knee_pitch" joint="right_knee_pitch"/>
+    <jointvel name="vel_right_wheel" joint="right_wheel"/>
+    <jointvel name="vel_left_shoulder_pitch" joint="left_shoulder_pitch"/>
+    <jointvel name="vel_right_shoulder_pitch" joint="right_shoulder_pitch"/>
+  </sensor>
+
+  <keyframe>
+    <!--
+      Exact base_link z formula: z = 0.080 + 2 * 0.115 * cos(hip_pitch) + 0.040
+      qpos order (17):
+        [x, y, z, qw, qx, qy, qz,
+         L_hip_roll, L_hip_pitch, L_knee_pitch, L_wheel,
+         R_hip_roll, R_hip_pitch, R_knee_pitch, R_wheel,
+         L_shoulder_pitch, R_shoulder_pitch]
+    -->
+    <key name="home"
+         qpos="0 0 0.3271  1 0 0 0   0 -0.45 0.90 0   0 -0.45 0.90 0   0 0"
+         ctrl="0 -0.45 0.90 0   0 -0.45 0.90 0   0 0"/>
+
+    <key name="crouch"
+         qpos="0 0 0.2538  1 0 0 0   0 -0.95 1.90 0   0 -0.95 1.90 0   0.25 0.25"
+         ctrl="0 -0.95 1.90 0   0 -0.95 1.90 0   0.25 0.25"/>
+
+    <key name="stand_tall"
+         qpos="0 0 0.3454  1 0 0 0   0 -0.20 0.40 0   0 -0.20 0.40 0   0 0"
+         ctrl="0 -0.20 0.40 0   0 -0.20 0.40 0   0 0"/>
+
+    <!-- Fallen forward on torso (for recovery experiments) -->
+    <key name="fallen_front"
+         qpos="0 0 0.072  0.7071 0 0.7071 0   0 -0.3 0.6 0   0 -0.3 0.6 0   -1.2 -1.2"
+         ctrl="0 -0.3 0.6 0   0 -0.3 0.6 0   -1.2 -1.2"/>
+  </keyframe>
+</mujoco>
