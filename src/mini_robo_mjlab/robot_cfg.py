@@ -10,7 +10,6 @@ from mjlab.actuator import (
   BuiltinVelocityActuatorCfg,
 )
 from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
-from mjlab.utils.os import update_assets
 from mjlab.utils.spec_config import CollisionCfg
 
 ##
@@ -26,7 +25,11 @@ def get_assets(meshdir: str) -> dict[str, bytes]:
   assets: dict[str, bytes] = {}
   meshes_dir = MINI_ROBO_XML.parent / "meshes"
   if meshes_dir.exists():
-    update_assets(assets, meshes_dir, meshdir)
+    for file_path in meshes_dir.rglob("*"):
+      if file_path.is_file() and file_path.suffix.lower() in (".stl", ".obj", ".png", ".jpg"):
+        rel = file_path.relative_to(meshes_dir).as_posix()
+        key = f"{meshdir}/{rel}" if meshdir else rel
+        assets[key] = file_path.read_bytes()
   return assets
 
 
