@@ -72,14 +72,16 @@ class NumpyPolicy:
     self.wheel_scales = ckpt["wheel_scales"].astype(np.float64)
 
   def __call__(self, obs: np.ndarray) -> np.ndarray:
-    x = obs.astype(np.float32)
+    x = obs.astype(np.float64)
     if self.obs_mean is not None and self.obs_std is not None:
-      x = (x - self.obs_mean) / (self.obs_std + 1e-8)
-    for i, (w, b) in enumerate(zip(self.weights, self.biases)):
-      x = w @ x + b
-      if i < self.num_layers - 1:
-        x = elu(x)
-    return x.astype(np.float64)
+      # Match rsl_rl's EmpiricalNormalization default eps=1e-2.
+      x = (x - self.obs_mean.astype(np.float64)) / (self.obs_std.astype(np.float64) + 1e-2)
+    with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+      for i, (w, b) in enumerate(zip(self.weights, self.biases)):
+        x = w.astype(np.float64) @ x + b.astype(np.float64)
+        if i < self.num_layers - 1:
+          x = elu(x)
+    return x
 
 
 class MiniRoboController:
@@ -287,7 +289,30 @@ def main() -> None:
 
   from mujoco import viewer as mj_viewer
 
-  with mj_viewer.launch_passive(model, data) as viewer:
+  # Interactive keyboard driving inside the 3D MuJoCo window (arrows or I/K/J/L, X = stop).
+  KEY_UP, KEY_DOWN, KEY_RIGHT, KEY_LEFT = 265, 264, 262, 263
+
+  def on_key(keycode: int) -> None:
+    changed = True
+    if keycode in (KEY_UP, ord("I"), ord("i")):
+      controller.cmd[0] = float(np.clip(controller.cmd[0] + 0.08, -0.35, 0.35))
+    elif keycode in (KEY_DOWN, ord("K"), ord("k")):
+      controller.cmd[0] = float(np.clip(controller.cmd[0] - 0.08, -0.35, 0.35))
+    elif keycode in (KEY_LEFT, ord("J"), ord("j")):
+      controller.cmd[2] = float(np.clip(controller.cmd[2] + 0.40, -1.50, 1.50))
+    elif keycode in (KEY_RIGHT, ord("L"), ord("l")):
+      controller.cmd[2] = float(np.clip(controller.cmd[2] - 0.40, -1.50, 1.50))
+    elif keycode in (ord("X"), ord("x"), ord("0")):
+      controller.cmd[0] = 0.0
+      controller.cmd[2] = 0.0
+    else:
+      changed = False
+    if changed:
+      print(f"[CMD] vx={controller.cmd[0]:+.2f} m/s, yaw={controller.cmd[2]:+.2f} rad/s", flush=True)
+
+  print("Controls in 3D viewer: Up/Down (or I/K) = forward/back | Left/Right (or J/L) = turn | X = stop")
+
+  with mj_viewer.launch_passive(model, data, key_callback=on_key) as viewer:
     viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
     viewer.cam.trackbodyid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "base_link")
     viewer.cam.distance = 1.15
