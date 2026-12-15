@@ -16,9 +16,19 @@ from mjlab.utils.spec_config import CollisionCfg
 # MJCF XML and mesh assets.
 ##
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-MINI_ROBO_XML: Path = REPO_ROOT / "assets" / "mini_robo" / "robot.xml"
-assert MINI_ROBO_XML.exists(), f"Missing MJCF file: {MINI_ROBO_XML}"
+def _find_robot_xml() -> Path:
+  candidates = [
+    Path(__file__).resolve().parents[2] / "assets" / "mini_robo" / "robot.xml",
+    Path.cwd() / "assets" / "mini_robo" / "robot.xml",
+    Path("/content/mini_robo/assets/mini_robo/robot.xml"),
+  ]
+  for path in candidates:
+    if path.exists():
+      return path
+  raise FileNotFoundError(f"Missing MJCF file; checked: {candidates}")
+
+
+MINI_ROBO_XML: Path = _find_robot_xml()
 
 
 def get_assets(meshdir: str) -> dict[str, bytes]:
